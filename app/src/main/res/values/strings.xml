@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">简定定位</string>
+    <string name="map_picker_title">地图选点</string>
+    <string name="status_idle">未开启模拟定位</string>
+    <string name="status_running">正在模拟定位</string>
+    <string name="btn_open_dev">开发者选项</string>
+    <string name="btn_pick_map">地图选点</string>
+    <string name="btn_save_favorite">收藏地址</string>
+    <string name="btn_start">开始模拟定位</string>
+    <string name="btn_stop">停止模拟定位</string>
+    <string name="coord_hint">粘贴坐标，如 31.230416, 121.473701 或 121.473701,31.230416</string>
+    <string name="name_hint">备注名称（选填，例如：公司/测试点）</string>
+    <string name="coord_sys_gcj02">GCJ-02（高德/腾讯/微信）</string>
+    <string name="coord_sys_wgs84">WGS-84（原始 GPS）</string>
+    <string name="jitter_label">±3m 随机微幅漂移（模拟真实信号波动）</string>
+    <string name="favorites_title">常用地址</string>
+    <string name="favorites_empty">暂无收藏，输入或地图选点后点「收藏地址」即可一键复用</string>
+</resources>
