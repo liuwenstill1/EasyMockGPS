@@ -329,7 +329,9 @@ class MainActivity : AppCompatActivity() {
             binding.tvStatusTitle.text = getString(R.string.status_running)
             val detail = if (wgsLat != null && wgsLng != null) {
                 val gcj = CoordTransform.wgs84ToGcj02(wgsLat, wgsLng)
-                "${label ?: ""}\nWGS-84: %.6f, %.6f\nGCJ-02: %.6f, %.6f".format(
+                val prov = MockLocationService.activeProvidersText
+                val provLine = if (prov.isNotBlank()) "\n通道: $prov" else ""
+                "${label ?: ""}\nWGS-84: %.6f, %.6f\nGCJ-02: %.6f, %.6f$provLine".format(
                     wgsLat, wgsLng, gcj.lat, gcj.lng
                 )
             } else {

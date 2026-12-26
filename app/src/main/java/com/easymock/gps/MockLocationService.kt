@@ -28,10 +28,15 @@ class MockLocationService : Service() {
     private var targetLabel = ""
     private var enableJitter = false
 
-    private val providers = listOf(
-        LocationManager.GPS_PROVIDER,
-        LocationManager.NETWORK_PROVIDER
-    )
+    private val providers: List<String> by lazy {
+        buildList {
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(LocationManager.FUSED_PROVIDER)
+            }
+        }
+    }
     private val enabledProviders = mutableListOf<String>()
 
     private val pushRunnable = object : Runnable {
@@ -78,6 +83,7 @@ class MockLocationService : Service() {
                 activeLat = targetWgsLat
                 activeLng = targetWgsLng
                 activeLabel = targetLabel
+                activeProvidersText = enabledProviders.joinToString(" / ") { it.uppercase() }
                 handler.removeCallbacks(pushRunnable)
                 handler.post(pushRunnable)
                 broadcastState(null)
@@ -208,6 +214,7 @@ class MockLocationService : Service() {
         activeLat = null
         activeLng = null
         activeLabel = null
+        activeProvidersText = ""
         broadcastState(null)
     }
 
@@ -216,6 +223,7 @@ class MockLocationService : Service() {
             setPackage(packageName)
             putExtra(EXTRA_RUNNING, isRunning)
             putExtra(EXTRA_ERROR, error)
+            putExtra(EXTRA_PROVIDERS, activeProvidersText)
             activeLat?.let { putExtra(EXTRA_WGS_LAT, it) }
             activeLng?.let { putExtra(EXTRA_WGS_LNG, it) }
             activeLabel?.let { putExtra(EXTRA_LABEL, it) }
@@ -272,10 +280,11 @@ class MockLocationService : Service() {
         const val EXTRA_JITTER = "jitter"
         const val EXTRA_RUNNING = "running"
         const val EXTRA_ERROR = "error"
+        const val EXTRA_PROVIDERS = "providers"
 
         private const val CHANNEL_ID = "mock_location_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val PUSH_INTERVAL_MS = 1000L
+        private const val PUSH_INTERVAL_MS = 500L
 
         @Volatile
         var isRunning: Boolean = false
@@ -291,6 +300,10 @@ class MockLocationService : Service() {
 
         @Volatile
         var activeLabel: String? = null
+            private set
+
+        @Volatile
+        var activeProvidersText: String = ""
             private set
     }
 }
