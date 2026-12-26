@@ -229,13 +229,12 @@ class MainActivity : AppCompatActivity() {
         }
         Toast.makeText(this, "正在解析高德短链接...", Toast.LENGTH_SHORT).show()
         thread {
-            val resolvedUrl = resolveRedirectUrl(url)
-            val parsed = resolvedUrl?.let { CoordTransform.parseCoordinateInput(it) }
+            val parsed = resolveAmapCoords(url)
             runOnUiThread {
                 if (parsed != null) {
                     applyParsedGcj02(parsed, "已解析高德链接坐标（GCJ-02）")
                 } else {
-                    Toast.makeText(this, "未能从链接中提取坐标，可尝试用内置高德「地图选点」", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "未能从链接中提取高精度坐标，请改用内置「地图选点」或直接粘贴经纬度", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -247,30 +246,37 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
     }
 
-    private fun resolveRedirectUrl(startUrl: String): String? {
+    private fun resolveAmapCoords(startUrl: String): CoordTransform.LatLng? {
         return try {
             var current = startUrl
-            repeat(5) {
+            repeat(6) {
+                CoordTransform.parseCoordinateInput(current)?.let { return it }
                 val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 5000
                     readTimeout = 5000
                     requestMethod = "GET"
-                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) Mobile")
                 }
                 val code = conn.responseCode
                 val loc = conn.getHeaderField("Location")
-                conn.disconnect()
                 if (code in 300..399 && !loc.isNullOrBlank()) {
+                    conn.disconnect()
                     current = URL(URL(current), loc).toString()
-                    if (CoordTransform.parseCoordinateInput(current) != null) {
-                        return current
-                    }
+                    CoordTransform.parseCoordinateInput(current)?.let { return it }
                 } else {
-                    return current
+                    // 最终落到网页时，读取前 64KB 查找显式坐标参数或 JSON 字段
+                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                        val buf = CharArray(65536)
+                        val n = reader.read(buf)
+                        if (n > 0) String(buf, 0, n) else ""
+                    }
+                    conn.disconnect()
+                    return CoordTransform.parseCoordinateInput(current)
+                        ?: CoordTransform.parseCoordinateInput(body)
                 }
             }
-            current
+            CoordTransform.parseCoordinateInput(current)
         } catch (_: Exception) {
             null
         }
@@ -330,10 +336,17 @@ class MainActivity : AppCompatActivity() {
             val detail = if (wgsLat != null && wgsLng != null) {
                 val gcj = CoordTransform.wgs84ToGcj02(wgsLat, wgsLng)
                 val prov = MockLocationService.activeProvidersText
-                val provLine = if (prov.isNotBlank()) "\n通道: $prov" else ""
-                "${label ?: ""}\nWGS-84: %.6f, %.6f\nGCJ-02: %.6f, %.6f$provLine".format(
-                    wgsLat, wgsLng, gcj.lat, gcj.lng
-                )
+                val count = MockLocationService.pushCount
+                val readback = MockLocationService.lastReadbackText
+                val pushErr = MockLocationService.lastPushError
+                buildString {
+                    if (!label.isNullOrBlank()) appendLine(label)
+                    appendLine("WGS-84: %.6f, %.6f".format(wgsLat, wgsLng))
+                    appendLine("GCJ-02: %.6f, %.6f".format(gcj.lat, gcj.lng))
+                    if (prov.isNotBlank()) appendLine("通道: $prov | 已推送: ${count}次")
+                    if (readback.isNotBlank()) appendLine(readback)
+                    if (!pushErr.isNullOrBlank()) append("异常: $pushErr")
+                }.trim()
             } else {
                 label ?: "运行中"
             }

@@ -11,6 +11,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.location.provider.ProviderProperties
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -84,6 +85,9 @@ class MockLocationService : Service() {
                 activeLng = targetWgsLng
                 activeLabel = targetLabel
                 activeProvidersText = enabledProviders.joinToString(" / ") { it.uppercase() }
+                pushCount = 0
+                lastPushError = null
+                lastReadbackText = ""
                 handler.removeCallbacks(pushRunnable)
                 handler.post(pushRunnable)
                 broadcastState(null)
@@ -167,6 +171,8 @@ class MockLocationService : Service() {
 
         val now = System.currentTimeMillis()
         val elapsedNanos = SystemClock.elapsedRealtimeNanos()
+        var pushedAny = false
+        var errMsg: String? = null
         for (provider in enabledProviders) {
             try {
                 val loc = Location(provider).apply {
@@ -178,6 +184,9 @@ class MockLocationService : Service() {
                     bearing = 0.0f
                     time = now
                     elapsedRealtimeNanos = elapsedNanos
+                    if (provider == LocationManager.GPS_PROVIDER) {
+                        extras = Bundle().apply { putInt("satellites", 12) }
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         verticalAccuracyMeters = 2.0f
                         speedAccuracyMetersPerSecond = 0.1f
@@ -185,14 +194,40 @@ class MockLocationService : Service() {
                     }
                 }
                 locationManager.setTestProviderLocation(provider, loc)
+                pushedAny = true
             } catch (_: SecurityException) {
                 stopMocking()
                 broadcastState("模拟定位权限已失效，请重新在开发者选项中选择本应用")
                 stopSelf()
                 return
-            } catch (_: Exception) {
-                // 忽略单次偶发失败，下一周期继续推送
+            } catch (e: Exception) {
+                errMsg = "${provider}: ${e.javaClass.simpleName}: ${e.message ?: ""}".trim()
             }
+        }
+        if (pushedAny) {
+            pushCount += 1
+        }
+        lastPushError = errMsg
+        // 每隔 2 次推送做一次系统回读校验，确认 Android 实际接收了模拟坐标
+        if (pushCount == 1 || pushCount % 2 == 0) {
+            lastReadbackText = try {
+                @Suppress("MissingPermission")
+                val back = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                if (back != null) {
+                    val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        back.isMock
+                    } else {
+                        @Suppress("DEPRECATION")
+                        back.isFromMockProvider
+                    }
+                    "系统回读: %.6f, %.6f (mock=%s)".format(back.latitude, back.longitude, isMock)
+                } else {
+                    "系统回读: 空（请检查定位开关/权限）"
+                }
+            } catch (e: Exception) {
+                "系统回读异常: ${e.message ?: e.javaClass.simpleName}"
+            }
+            broadcastState(null)
         }
     }
 
@@ -304,6 +339,18 @@ class MockLocationService : Service() {
 
         @Volatile
         var activeProvidersText: String = ""
+            private set
+
+        @Volatile
+        var pushCount: Int = 0
+            private set
+
+        @Volatile
+        var lastPushError: String? = null
+            private set
+
+        @Volatile
+        var lastReadbackText: String = ""
             private set
     }
 }

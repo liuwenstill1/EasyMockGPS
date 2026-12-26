@@ -27,19 +27,27 @@ class CoordTransformTest {
         assertEquals(a!!.lat, b!!.lat, 1e-6)
         assertEquals(a.lng, b.lng, 1e-6)
         assertNull(CoordTransform.parseCoordinateInput("invalid"))
+        assertNull(CoordTransform.parseCoordinateInput("123, 456"))
     }
 
     @Test
-    fun parseAmapUrls() {
+    fun parseAmapUrlsAndRejectGarbageShortLinks() {
         val marker = CoordTransform.parseCoordinateInput(
-            "https://uri.amap.com/marker?position=121.473701,31.230416&name=%E4%BA%BA%E6%B0%91%E5%B9%BF%E5%9C%BA"
+            "https://uri.amap.com/marker?position=121.473701%2C31.230416&name=%E4%BA%BA%E6%B0%91%E5%B9%BF%E5%9C%BA"
         )
         assertNotNull(marker)
         assertEquals(31.230416, marker!!.lat, 1e-6)
         assertEquals(121.473701, marker.lng, 1e-6)
 
+        val lngLat = CoordTransform.parseCoordinateInput(
+            "https://www.amap.com/regeo?lng=121.473701&lat=31.230416"
+        )
+        assertNotNull(lngLat)
+        assertEquals(31.230416, lngLat!!.lat, 1e-6)
+        assertEquals(121.473701, lngLat.lng, 1e-6)
+
         val ditu = CoordTransform.parseCoordinateInput(
-            "https://www.amap.com/regeo?lng=121.473701&lat=31.230416&p=B001,31.230416,121.473701,Test"
+            "https://www.amap.com/?p=B001,31.230416,121.473701,Test"
         )
         assertNotNull(ditu)
         assertEquals(31.230416, ditu!!.lat, 1e-6)
@@ -49,5 +57,8 @@ class CoordTransformTest {
         assertNotNull(geo)
         assertEquals(31.230416, geo!!.lat, 1e-6)
         assertEquals(121.473701, geo.lng, 1e-6)
+
+        // 短链在未跳转前不能瞎提取路径中的数字
+        assertNull(CoordTransform.parseCoordinateInput("https://surl.amap.com/12ab34cd56"))
     }
 }

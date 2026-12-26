@@ -81,20 +81,16 @@ object CoordTransform {
     }
 
     /**
-     * 从文本或高德地图分享链接中解析坐标。
-     * 支持：
-     * - "31.230416, 121.473701" 或 "121.473701,31.230416"
-     * - "https://uri.amap.com/marker?position=121.473701,31.230416&name=..."
-     * - "...&location=121.473701,31.230416" / "...&p=B001,31.230416,121.473701,名称"
-     * - "geo:31.230416,121.473701"
+     * 严格解析文本或高德/地图分享链接中的坐标。
+     * 注意：遇到 URL 时不会盲目抓取路径中的普通数字（避免把短链/ID/版本号当成低精度坐标）。
      */
     fun parseCoordinateInput(raw: String): LatLng? {
         val text = raw.trim()
         if (text.isEmpty()) return null
 
-        // 1. 优先匹配高德/地图 URL 参数 position= / location= / center=
+        // 1. 高德/地图 URL 参数 position= / location= / center=（支持 , 或 %2C）
         val paramMatch = Regex(
-            "(?:position|location|center)=(-?\\d+(?:\\.\\d+)?)[,%](?:2C)?(-?\\d+(?:\\.\\d+)?)",
+            "(?:position|location|center)=(-?\\d+\\.\\d+)(?:,|%2C)(-?\\d+\\.\\d+)",
             RegexOption.IGNORE_CASE
         ).find(text)
         if (paramMatch != null) {
@@ -103,9 +99,18 @@ object CoordTransform {
             if (a != null && b != null) return normalizeOrder(a, b)
         }
 
-        // 2. 匹配高德 ditu 常见 p=POIID,lat,lng,...
+        // 2. 高德/腾讯常见独立参数 lng= / lon= 与 lat=（任意顺序）
+        val lngParam = Regex("[?&](?:lng|lon|longitude)=(-?\\d+\\.\\d+)", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+        val latParam = Regex("[?&](?:lat|latitude)=(-?\\d+\\.\\d+)", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+        if (lngParam != null && latParam != null && latParam in -90.0..90.0 && lngParam in -180.0..180.0) {
+            return LatLng(latParam, lngParam)
+        }
+
+        // 3. 高德 ditu 常见 p=POIID,lat,lng,...
         val amapPMatch = Regex(
-            "[?&]p=[^,&]+,(-?\\d+(?:\\.\\d+)?),(-?\\d+(?:\\.\\d+)?)",
+            "[?&]p=[^,&]+,(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)",
             RegexOption.IGNORE_CASE
         ).find(text)
         if (amapPMatch != null) {
@@ -114,9 +119,9 @@ object CoordTransform {
             if (a != null && b != null) return normalizeOrder(a, b)
         }
 
-        // 3. 匹配 geo:lat,lng
+        // 4. geo:lat,lng
         val geoMatch = Regex(
-            "geo:(-?\\d+(?:\\.\\d+)?),(-?\\d+(?:\\.\\d+)?)",
+            "geo:(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)",
             RegexOption.IGNORE_CASE
         ).find(text)
         if (geoMatch != null) {
@@ -127,8 +132,22 @@ object CoordTransform {
             }
         }
 
-        // 4. 常规纯坐标文本
-        val matches = Regex("-?\\d+(?:\\.\\d+)?").findAll(text).mapNotNull {
+        // 5. HTML / JSON 中的显式字段 "lng":121.473701,"lat":31.230416
+        val jsonLng = Regex("\"(?:lng|lon|longitude)\"\\s*:\\s*(-?\\d+\\.\\d+)", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+        val jsonLat = Regex("\"(?:lat|latitude)\"\\s*:\\s*(-?\\d+\\.\\d+)", RegexOption.IGNORE_CASE)
+            .find(text)?.groupValues?.get(1)?.toDoubleOrNull()
+        if (jsonLng != null && jsonLat != null && jsonLat in -90.0..90.0 && jsonLng in -180.0..180.0) {
+            return LatLng(jsonLat, jsonLng)
+        }
+
+        // 6. 如果是包含 URL 的文本但未命中上述显式参数，拒绝盲目提取路径数字
+        if (text.contains("http://", ignoreCase = true) || text.contains("https://", ignoreCase = true)) {
+            return null
+        }
+
+        // 7. 纯坐标文本：要求至少带小数点，防止误识别普通整数
+        val matches = Regex("-?\\d+\\.\\d+").findAll(text).mapNotNull {
             it.value.toDoubleOrNull()
         }.toList()
         if (matches.size < 2) return null
@@ -143,7 +162,6 @@ object CoordTransform {
     }
 
     private fun normalizeOrder(first: Double, second: Double): LatLng? {
-        // 自动识别中国常见的 "经度, 纬度"（如高德拾取器/URL position 参数）
         val isFirstLngChina = first in 72.0..138.0 && second in 0.8..56.0
         val lat: Double
         val lng: Double
