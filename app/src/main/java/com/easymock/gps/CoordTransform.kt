@@ -108,9 +108,9 @@ object CoordTransform {
             return LatLng(latParam, lngParam)
         }
 
-        // 3. 高德 ditu 常见 p=POIID,lat,lng,...
+        // 3. 高德 ditu / wb.amap.com 常见 p=POIID,lat,lng,...（支持 , 或 %2C）
         val amapPMatch = Regex(
-            "[?&]p=[^,&]+,(-?\\d+\\.\\d+),(-?\\d+\\.\\d+)",
+            "[?&]p=[^,&%]+(?:,|%2C)(-?\\d+\\.\\d+)(?:,|%2C)(-?\\d+\\.\\d+)",
             RegexOption.IGNORE_CASE
         ).find(text)
         if (amapPMatch != null) {

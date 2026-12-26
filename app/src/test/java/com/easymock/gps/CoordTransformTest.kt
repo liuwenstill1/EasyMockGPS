@@ -58,6 +58,13 @@ class CoordTransformTest {
         assertEquals(31.230416, geo!!.lat, 1e-6)
         assertEquals(121.473701, geo.lng, 1e-6)
 
+        val wbEncoded = CoordTransform.parseCoordinateInput(
+            "https://wb.amap.com/?p=B0MKGCW9MQ%2C30.438603144597884%2C114.44968968629836%2C%E6%B5%B7%E5%BA%95%E6%8D%9E"
+        )
+        assertNotNull(wbEncoded)
+        assertEquals(30.438603144597884, wbEncoded!!.lat, 1e-9)
+        assertEquals(114.44968968629836, wbEncoded.lng, 1e-9)
+
         // 短链在未跳转前不能瞎提取路径中的数字
         assertNull(CoordTransform.parseCoordinateInput("https://surl.amap.com/12ab34cd56"))
     }
