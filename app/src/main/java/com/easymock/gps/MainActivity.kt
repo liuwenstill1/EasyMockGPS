@@ -2,10 +2,12 @@ package com.easymock.gps
 
 import android.Manifest
 import android.content.BroadcastReceiver
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -16,6 +18,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.easymock.gps.databinding.ActivityMainBinding
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
@@ -34,9 +39,9 @@ class MainActivity : AppCompatActivity() {
             val lng = result.data!!.getDoubleExtra(MapPickerActivity.EXTRA_LNG, Double.NaN)
             if (!lat.isNaN() && !lng.isNaN()) {
                 binding.etCoord.setText("%.6f, %.6f".format(lat, lng))
-                // Leaflet/OSM 地图返回的是 WGS-84 坐标
-                binding.chipWgs84.isChecked = true
-                Toast.makeText(this, "已填入地图选点坐标（WGS-84）", Toast.LENGTH_SHORT).show()
+                // 内置高德瓦片地图返回的是 GCJ-02 坐标，与微信/高德一致
+                binding.chipGcj02.isChecked = true
+                Toast.makeText(this, "已填入高德选点坐标（GCJ-02）", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -153,13 +158,34 @@ class MainActivity : AppCompatActivity() {
         binding.btnPickMap.setOnClickListener {
             val parsed = CoordTransform.parseCoordinateInput(binding.etCoord.text?.toString().orEmpty())
             val sys = currentCoordSystem()
-            val wgs = parsed?.let { CoordTransform.toWgs84(it.lat, it.lng, sys) }
+            val gcj = parsed?.let { CoordTransform.toGcj02(it.lat, it.lng, sys) }
                 ?: CoordTransform.LatLng(31.230416, 121.473701)
             val intent = Intent(this, MapPickerActivity::class.java).apply {
-                putExtra(MapPickerActivity.EXTRA_LAT, wgs.lat)
-                putExtra(MapPickerActivity.EXTRA_LNG, wgs.lng)
+                putExtra(MapPickerActivity.EXTRA_LAT, gcj.lat)
+                putExtra(MapPickerActivity.EXTRA_LNG, gcj.lng)
             }
             mapPickerLauncher.launch(intent)
+        }
+
+        binding.btnOpenAmapApp.setOnClickListener {
+            val parsed = CoordTransform.parseCoordinateInput(binding.etCoord.text?.toString().orEmpty())
+            val gcj = parsed?.let { CoordTransform.toGcj02(it.lat, it.lng, currentCoordSystem()) }
+                ?: CoordTransform.LatLng(31.230416, 121.473701)
+            val appUri = Uri.parse("androidamap://viewMap?sourceApplication=EasyMockGPS&poiname=目标位置&lat=${gcj.lat}&lon=${gcj.lng}&dev=0")
+            val appIntent = Intent(Intent.ACTION_VIEW, appUri).apply {
+                setPackage("com.autonavi.minimap")
+            }
+            if (runCatching { startActivity(appIntent) }.isSuccess) {
+                Toast.makeText(this, "在高德点目标位置 → 分享 → 复制链接，回来点「粘贴高德链接」", Toast.LENGTH_LONG).show()
+            } else {
+                val webUri = Uri.parse("https://uri.amap.com/marker?position=${gcj.lng},${gcj.lat}")
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, webUri)) }
+                    .onFailure { Toast.makeText(this, "未检测到高德地图 App", Toast.LENGTH_SHORT).show() }
+            }
+        }
+
+        binding.btnPasteAmap.setOnClickListener {
+            pasteAndParseAmapClipboard()
         }
 
         binding.btnSaveFavorite.setOnClickListener {
@@ -181,6 +207,72 @@ class MainActivity : AppCompatActivity() {
             } else {
                 startMockFromCurrentInput()
             }
+        }
+    }
+
+    private fun pasteAndParseAmapClipboard() {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (text.isEmpty()) {
+            Toast.makeText(this, "剪贴板为空，请先在高德地图复制分享链接或坐标", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val direct = CoordTransform.parseCoordinateInput(text)
+        if (direct != null) {
+            applyParsedGcj02(direct, "已识别剪贴板坐标（GCJ-02）")
+            return
+        }
+        val url = CoordTransform.extractFirstUrl(text)
+        if (url == null) {
+            Toast.makeText(this, "未在剪贴板中识别到坐标或高德链接", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "正在解析高德短链接...", Toast.LENGTH_SHORT).show()
+        thread {
+            val resolvedUrl = resolveRedirectUrl(url)
+            val parsed = resolvedUrl?.let { CoordTransform.parseCoordinateInput(it) }
+            runOnUiThread {
+                if (parsed != null) {
+                    applyParsedGcj02(parsed, "已解析高德链接坐标（GCJ-02）")
+                } else {
+                    Toast.makeText(this, "未能从链接中提取坐标，可尝试用内置高德「地图选点」", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun applyParsedGcj02(latLng: CoordTransform.LatLng, msg: String) {
+        binding.etCoord.setText("%.6f, %.6f".format(latLng.lat, latLng.lng))
+        binding.chipGcj02.isChecked = true
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun resolveRedirectUrl(startUrl: String): String? {
+        return try {
+            var current = startUrl
+            repeat(5) {
+                val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    requestMethod = "GET"
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                val code = conn.responseCode
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (code in 300..399 && !loc.isNullOrBlank()) {
+                    current = URL(URL(current), loc).toString()
+                    if (CoordTransform.parseCoordinateInput(current) != null) {
+                        return current
+                    }
+                } else {
+                    return current
+                }
+            }
+            current
+        } catch (_: Exception) {
+            null
         }
     }
 
